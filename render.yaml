@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: university-technology-festival
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SEED_ON_START
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: technology_festival
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: SEED_ORGANIZER_ONE_EMAIL
+        sync: false
+      - key: SEED_ORGANIZER_ONE_PASSWORD
+        sync: false
+      - key: SEED_ORGANIZER_TWO_EMAIL
+        sync: false
+      - key: SEED_ORGANIZER_TWO_PASSWORD
+        sync: false
