@@ -69,6 +69,7 @@ export function Registration({ user }) {
         <div className="section-heading"><h2>Entry history</h2></div>
         {data.entries.length ? <div className="record-list">{data.entries.map(entry =>
           <EntryRecord key={entry.id} entry={entry}>
+            {entry.confirmedAt && <Link className="button secondary self-start" to={`/statements/${entry.id}`}>View statement</Link>}
             {active(entry) && open.has(entry.code) && (entry.captain?.id ?? entry.members[0].id) === user.id &&
               <button className="button secondary self-start" disabled={action.busy} onClick={() =>
                 action.run(`/entries/${entry.id}/withdraw`, 'POST', {}, 'Entry withdrawn.')}>Withdraw entry</button>}
@@ -215,7 +216,8 @@ export function EventEntries() {
   function renderEntry(entry, position) {
     return <EntryRecord key={entry.id} entry={entry}>
       {Number.isInteger(position) && <p>Queue position <strong>{position + 1}</strong> · Division <strong>{entry.division}</strong>
-        {entry.blockers.length > 0 && <> · At allowance limit: <strong>{entry.blockers.map(member => member.name).join(', ')}</strong></>}</p>}
+        {entry.blockers.length > 0 && <> · At allowance limit: <strong>{entry.blockers.map(member => member.name).join(', ')}</strong></>}
+        {entry.scheduleConflicts?.length > 0 && <> · Session conflicts: <strong>{entry.scheduleConflicts.join(', ')}</strong></>}</p>}
       {active(entry) && data.event.state === 'Open' &&
         <form className="registration-actions owner-withdraw" onSubmit={event => submitForm(event, values =>
           action.run(`/entries/${entry.id}/withdraw`, 'POST', values, 'Entry withdrawn.'))}>

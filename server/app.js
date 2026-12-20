@@ -13,6 +13,8 @@ import {
   answerInvitation, changeMembership, closeRegistrations, createTeam, entrySummary, inviteMember,
   markRead, memberOf, organizerRegistration, participantRegistration, registrationOf, submitEntry, withdrawEntry,
 } from './registration.js'
+import { programRouter } from './program-api.js'
+import { sessionFor, sessionView, validateAllocatedEvent } from './schedule.js'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 
@@ -28,7 +30,7 @@ function eventView(event, program, names) {
   const { ownerId, ...record } = event
   const { occupancy, vacancies, queueSize } = entrySummary(event, registrationOf(program))
   return { ...record, organizerName: names.get(ownerId) ?? 'Organizer', state: stateOf(event, program.festival?.clock),
-    occupancy, vacancies, queueSize }
+    occupancy, vacancies: event.canceledAt ? 0 : vacancies, queueSize, allocation: sessionView(program, sessionFor(program, event.code)) }
 }
 
 export function createApp(store, { trustProxy = false, serveFrontend = true } = {}) {
@@ -74,7 +76,7 @@ export function createApp(store, { trustProxy = false, serveFrontend = true } = 
   api.get('/home', async (_req, res) => {
     const { program, events } = await readEvents()
     const published = events.filter(event => event.published)
-    const deadlines = published.filter(event => event.closing > program.festival.clock).sort(compareClosing).slice(0, 3)
+    const deadlines = published.filter(event => !event.canceledAt && event.closing > program.festival.clock).sort(compareClosing).slice(0, 3)
     res.json({ festival: program.festival, profileId: PROFILE, total: published.length, deadlines })
   })
 
@@ -136,6 +138,7 @@ export function createApp(store, { trustProxy = false, serveFrontend = true } = 
       const actor = memberOf(req.user)
       const result = await store.changeProgram(program => {
         const registration = registrationOf(program)
+        program.registration = registration
         const result = change(program, registration, actor, req)
         return { ...program, registration, result, unchanged: result.unchanged }
       })
@@ -192,11 +195,13 @@ export function createApp(store, { trustProxy = false, serveFrontend = true } = 
 
   function updateEvent(change) {
     return async (req, res) => {
-      const code = await store.changeProgram(({ festival, events }) => {
+      const code = await store.changeProgram(program => {
+        const { festival, events } = program
         const current = events.find(event => event.code === req.params.code)
         ensure(current, 'Event not found.', 404)
         ensure(current.ownerId === req.user._id.toString(), 'Only the event owner can change this record.', 403)
         const updated = change(current, req.body ?? {}, festival)
+        validateAllocatedEvent(program, current, updated)
         const next = events.map(event => event === current ? updated : event)
         validateWorkshopLimit(next, updated)
         return { festival: updated.published ? { ...festival, datesLocked: true } : festival, events: next, result: updated.code }
@@ -256,6 +261,7 @@ export function createApp(store, { trustProxy = false, serveFrontend = true } = 
     res.status(201).json({ user: userView(user) })
   })
 
+  api.use(programRouter(store, requireRole))
   api.use((_req, _res, next) => next(new RequestError(404, 'API route not found.')))
   app.use('/api', api)
   if (serveFrontend && existsSync(dist)) {

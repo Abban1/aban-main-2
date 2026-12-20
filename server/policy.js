@@ -1,6 +1,6 @@
 export const PROFILE = 'P01'
 export const FORMATS = ['Workshop', 'Competition']
-export const STATES = ['Open', 'Upcoming', 'Closed']
+export const STATES = ['Open', 'Upcoming', 'Closed', 'Canceled']
 export const ROLES = ['participant', 'organizer', 'judge', 'admin']
 export const SORTS = ['default', 'fee-asc', 'fee-desc', 'closing-asc', 'closing-desc']
 
@@ -88,12 +88,14 @@ export function eventInput(input, festival) {
 }
 
 export function stateOf(event, clock) {
+  if (event.canceledAt) return 'Canceled'
   if (!event.published) return 'Draft'
   if (clock < event.opening) return 'Upcoming'
   return clock < event.closing ? 'Open' : 'Closed'
 }
 
 export function editEvent(current, input, festival) {
+  ensure(!current.canceledAt, 'A canceled event cannot be edited.', 409)
   ensure(!Object.hasOwn(input, 'code') || current.code === input.code, 'Event code cannot change.', 409)
   const updated = { ...current, ...eventInput({ ...current, ...input, code: current.code }, festival) }
   if (current.published && festival.clock >= current.opening) {
@@ -105,6 +107,7 @@ export function editEvent(current, input, festival) {
 }
 
 export function changePublication(event, published, festival) {
+  ensure(!event.canceledAt, 'A canceled event cannot be reopened.', 409)
   ensure(event.published !== published, published ? 'This event is already published.' : 'This event is already a draft.', 409)
   ensure(festival.clock < event.opening, 'Publication and unpublication are allowed only before opening.', 409)
   return { ...event, published }
@@ -114,9 +117,9 @@ export const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0
 export const compareClosing = (a, b) => compareText(a.closing, b.closing) || compareText(a.code, b.code)
 
 export function validateWorkshopLimit(events, updated) {
-  if (!updated.published || updated.format !== 'Workshop') return
+  if (!updated.published || updated.canceledAt || updated.format !== 'Workshop') return
   const boundaries = events
-    .filter(event => event.published && event.format === 'Workshop' && event.ownerId === updated.ownerId)
+    .filter(event => event.published && !event.canceledAt && event.format === 'Workshop' && event.ownerId === updated.ownerId)
     .flatMap(event => [[event.opening, 1], [event.closing, -1]])
     .sort(([a, deltaA], [b, deltaB]) => compareText(a, b) || deltaA - deltaB)
   let open = 0
@@ -128,7 +131,7 @@ export function validateWorkshopLimit(events, updated) {
 
 export function eventCounts(events) {
   const counts = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0 }
-  for (const event of events) counts[event.state]++
+  for (const event of events) counts[event.state] = (counts[event.state] ?? 0) + 1
   return counts
 }
 

@@ -4,13 +4,14 @@ Task 2 adds individual workshop entries, competition teams, division-ranked wait
 
 A React catalog and account portal served by Express with MongoDB persistence. The festival profile is **P01**. The seed configures **16–18 January 2027** and sets the festival clock to **8 January 2027 at 12:00 PKT**. Seven published records include workshops and competitions, with three Open, two Upcoming and two Closed.
 
-## Task 2 submission
+## Task 3 submission
 
 - [Live festival](https://aban-eight.vercel.app)
 - [Sign in](https://aban-eight.vercel.app/sign-in)
-- [Task 2 implementation commit](https://github.com/SaiyafJadoon/aban/commit/f596bd88240e9f8d3eef3cccc8ff40996ed2f229)
+- [API base](https://aban-eight.vercel.app/api)
+- [API operations](API.md)
 
-Dedicated test access includes the festival administrator, organizers Ayesha Khan and Hamza Malik, and a participant. Use the separately submitted `README.credentials.md` for their sign-in details.
+Task 3 adds the public program, venue allocations, conflict checks, invoicing, simulated payments, refunds, attendance, judging, versioned results and appeals. Dedicated test access includes the festival administrator, two organizers, a participant and three judges. See the separately submitted `README.credentials.md` for sign-in details.
 
 ## Run locally
 
@@ -28,6 +29,8 @@ For a blank program, run `npm run seed -- --accounts-only` on a new database. Si
 
 Set `SEED_PARTICIPANT_EMAIL` and `SEED_PARTICIPANT_PASSWORD` in the local `.env` to provision a dedicated participant. On an existing festival run `npm run seed -- --participant-only`. The local `README.credentials.md` holds private test access for submission and is excluded from Git.
 
+Set the three pairs of judge seed variables from `.env.example` and run `npm run seed -- --assessment` to add the three judge accounts. On the seeded festival it also adds the Workshop `WS101` and Competition `CP201` to the first day's program when those events have no allocation.
+
 `npm test` starts a temporary MongoDB instance and tests the API, including simultaneous publication attempts, account permissions, catalog ordering and clock transitions. The first test run may download a MongoDB binary.
 
 ## Deploy
@@ -36,7 +39,7 @@ Set `SEED_PARTICIPANT_EMAIL` and `SEED_PARTICIPANT_PASSWORD` in the local `.env`
 2. Provision a MongoDB database reachable by the web service. Set up a database user with read/write access to the application database.
 3. Connect the repository as a Render Blueprint using `render.yaml`. Enter the MongoDB URI and six seed account values in Render. The service runs the seed on startup. The seed preserves an existing festival and existing account passwords.
 4. Open the HTTPS service URL in a fresh browser. Confirm the landing page, check the three roles using the dedicated test accounts, and verify the current `main` SHA against the running deployment.
-5. Privately submit the HTTPS URL, private repository URL, deployed commit ID and test access for the administrator, both organizers and the participant through the course submission channel.
+5. Privately submit the HTTPS site and API URLs, private repository URL, deployed commit ID and test access for the administrator, both organizers, participant and all three judges through the course submission channel.
 
 The deployment expects one Express service behind the hosting proxy. Set `TRUST_PROXY=true` for Render and `NODE_ENV=production` for secure session cookies. Keep the MongoDB URI and passwords in the host's secret settings or the ignored local `.env`. The public catalog survives deployment restarts through MongoDB.
 
@@ -63,5 +66,15 @@ Deploy this repository with the Vite preset. In the Vercel project, set the serv
 | My Teams | `/teams` |
 | Notices | `/notices` |
 | Organizer event entries | `/manage-events/:code/entries` |
+| Festival Program | `/program` |
+| Competition Results | `/results` |
+| My Schedule and appeals | `/agenda` |
+| Entry Statement | `/statements/:id` |
+| Event allocation | `/manage-events/:code/allocation` |
+| Event attendance | `/manage-events/:code/attendance` |
+| Judging | `/judging` |
+| Venues | `/venues` |
+| Finance | `/finance` |
+| Operations and audit trail | `/operations` |
 
-Judges use My Profile to view their own identity. MongoDB stores the calendar, program, registrations, teams, invitations and notices in one versioned document. Each write is checked again if a competing write wins, so capacity, eligibility and promotion rules apply to the same revision. This model targets a single festival within MongoDB's document size limit.
+Judges use My Profile to view their own identity. MongoDB stores the program, registrations and Task 3 operational records in one versioned document. Each write is checked again if a competing write wins, so capacity, eligibility, balances and promotion rules apply to the same revision. This model targets a single festival within MongoDB's document size limit.

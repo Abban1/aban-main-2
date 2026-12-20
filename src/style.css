@@ -242,6 +242,13 @@ svg { flex-shrink: 0; }
 .registration-list li { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
 .owner-withdraw .field { flex: 1 1 210px; }
 .team-forms { margin-block-start: 6px; }
+.state-canceled { color: #8e2936; background: #fde8eb; }
+.table-scroll { overflow-x: auto; }
+.table-scroll table { width: 100%; border-collapse: collapse; }
+.table-scroll th, .table-scroll td { padding: 10px; text-align: left; border-block-end: 1px solid var(--border); white-space: nowrap; }
+.program-fieldset { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 9px; }
+.audit-item pre { overflow: auto; max-height: 340px; padding: 8px; background: #f6f7fb; }
+.audit-item summary { cursor: pointer; }
 @media (min-width: 761px) {
   .nav-links { flex-wrap: wrap; }
   .header-inner { padding-block: 10px; }

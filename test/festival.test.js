@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { once } from 'node:events'
 import { MongoMemoryServer } from 'mongodb-memory-server'
@@ -249,4 +249,115 @@ test('blocked claims keep priority and a released allowance goes to the earliest
   assert.equal(waiting[1].id, firstId)
   assert.equal(waiting[1].submittedAt, submittedAt)
   assert.equal(waiting[1].confirmedAt, program.festival.clock)
+})
+
+test('Task 3 books sessions atomically and takes paid teams through attendance, publication and appeal', async () => {
+  const admin = await signedIn(adminEmail)
+  const organizer = await signedIn(firstEmail)
+  const second = await signedIn(secondEmail)
+  const write = (request, path, method, values = {}, operationId = randomUUID()) =>
+    request(path, method, { ...values, operationId })
+  const judges = []
+  for (const index of [1, 2, 3]) {
+    const email = `assessment-judge-${index}@festival.test`
+    const created = await admin('/admin/users', 'POST', { role: 'judge', name: `Judge ${index}`, email, password })
+    assert.equal(created.status, 201)
+    judges.push({ id: created.data.user.id, request: await signedIn(email) })
+  }
+  for (const code of ['ROOM1', 'ROOM2']) {
+    assert.equal((await write(admin, '/admin/venues', 'POST', { code, name: code, seats: 100 })).status, 200)
+  }
+  for (const [owner, code, format] of [[organizer, 'T3COMP', 'Competition'], [second, 'T3WORK', 'Workshop']]) {
+    const created = await owner('/organizer/events', 'POST', {
+      code, format, title: code, description: 'Assessment fixture', opening: '2027-01-12T08:00',
+      closing: '2027-01-13T08:00', capacity: 1, fee: 15,
+    })
+    assert.equal(created.status, 201)
+    assert.equal((await owner(`/organizer/events/${code}/publish`, 'POST', {})).status, 200)
+  }
+  const compPath = '/organizer/events/T3COMP/allocation'
+  const workPath = '/organizer/events/T3WORK/allocation'
+  const values = { version: 0, venueCode: 'ROOM1', day: '2027-01-16', start: '09:00', end: '10:00' }
+  const allocations = await Promise.all([
+    write(organizer, compPath, 'PUT', { ...values, judgeIds: judges.map(item => item.id) }),
+    write(second, workPath, 'PUT', { ...values, judgeIds: [] }),
+  ])
+  assert.deepEqual(allocations.map(item => item.status).sort(), [200, 409])
+  const compValues = { ...values, venueCode: allocations[0].status === 200 ? 'ROOM1' : 'ROOM2', judgeIds: judges.map(item => item.id) }
+  if (allocations[0].status !== 200) assert.equal((await write(organizer, compPath, 'PUT', compValues)).status, 200)
+  else assert.equal((await write(second, workPath, 'PUT', { ...values, venueCode: 'ROOM2', judgeIds: [] })).status, 200)
+  assert.equal((await write(organizer, compPath, 'PUT', compValues)).status, 409)
+  assert.equal((await write(admin, `/admin/venues/${compValues.venueCode}`, 'PUT', { name: compValues.venueCode, seats: 3 })).status, 409)
+  assert.equal((await admin('/admin/clock', 'POST', { clock: '2027-01-12T09:00' })).status, 200)
+  const people = await Promise.all(['Captain', 'Teammate', 'Payer'].map(async name => {
+    const request = browser()
+    const email = `${name.toLowerCase()}@assessment.test`
+    const result = await request('/register', 'POST', { name, email, password, university: 'Test University', division: 'A' })
+    assert.equal(result.status, 201)
+    return { request, email, id: result.data.user.id }
+  }))
+  const [captain, member, payer] = people
+  const team = (await captain.request('/participant/teams', 'POST', { code: 'T3COMP', name: 'Prototype Lab' })).data
+  const invitation = (await captain.request(`/participant/teams/${team.id}/invitations`, 'POST', { email: member.email })).data
+  assert.equal((await member.request(`/participant/invitations/${invitation.id}`, 'PATCH', { decision: 'Accepted' })).status, 200)
+  const entry = (await captain.request('/participant/events/T3COMP/entries', 'POST', { teamId: team.id })).data
+  assert.equal(entry.status, 'Confirmed')
+  assert.equal((await member.request('/participant/events/T3WORK/entries', 'POST', {})).status, 409)
+  const workshop = (await payer.request('/participant/events/T3WORK/entries', 'POST', {})).data
+  assert.equal((await member.request('/participant/events/T3WORK/entries', 'POST', {})).data.status, 'Waiting')
+  const bill = `/statements/${entry.id}`
+  assert.equal((await member.request(bill)).data.charge, 14)
+  assert.equal((await write(member.request, `${bill}/payments`, 'POST', { amount: 14, reference: 'Invalid payer' })).status, 403)
+  const paymentKey = randomUUID()
+  const payment = { amount: 14, reference: ' P01-COMP-Payment ' }
+  const submitted = await write(captain.request, `${bill}/payments`, 'POST', payment, paymentKey)
+  assert.equal(submitted.status, 200)
+  assert.deepEqual((await write(captain.request, `${bill}/payments`, 'POST', payment, paymentKey)).data, submitted.data)
+  assert.equal((await write(captain.request, `${bill}/payments`, 'POST', { ...payment, amount: 13 }, paymentKey)).status, 409)
+  assert.equal((await write(admin, `/admin/statements/${entry.id}/decisions`, 'POST',
+    { reference: 'p01-comp-payment', decision: 'Verified' })).status, 200)
+
+  const workBill = `/statements/${workshop.id}`
+  assert.equal((await write(payer.request, `${workBill}/payments`, 'POST', { amount: 14, reference: 'Work payment' })).status, 200)
+  assert.equal((await write(admin, `/admin/statements/${workshop.id}/decisions`, 'POST',
+    { reference: 'work payment', decision: 'Verified' })).status, 200)
+  assert.equal((await payer.request(`/entries/${workshop.id}/withdraw`, 'POST', {})).status, 200)
+  assert.equal((await payer.request(workBill)).data.entitlement, 10)
+  const refund = { amount: 6, transactionId: 'First installment' }
+  assert.equal((await write(admin, `/admin/statements/${workshop.id}/refunds`, 'POST', refund)).status, 200)
+  assert.equal((await write(admin, '/admin/events/T3WORK/cancel', 'POST', {})).status, 200)
+  assert.equal((await payer.request(workBill)).data.refundDue, 8)
+  const refunded = await Promise.all([7, 7].map((amount, index) => write(admin, `/admin/statements/${workshop.id}/refunds`,
+    'POST', { amount, transactionId: `Refund ${index}` })))
+  assert.deepEqual(refunded.map(item => item.status).sort(), [200, 400])
+  assert.equal((await browser()('/events/T3WORK')).data.event.state, 'Canceled')
+
+  assert.equal((await admin('/admin/clock', 'POST', { clock: '2027-01-13T08:00' })).status, 200)
+  const attendance = '/organizer/events/T3COMP/attendance'
+  assert.equal((await write(organizer, attendance, 'POST')).status, 200)
+  const decisions = [captain, member].map(person => ({ entryId: entry.id, memberId: person.id, decision: 'Present' }))
+  assert.equal((await write(organizer, attendance, 'PUT', { decisions: decisions.slice(0, 1), finalize: true })).status, 409)
+  assert.equal((await write(organizer, attendance, 'PUT', { decisions, finalize: true })).status, 200)
+  assert.equal((await write(admin, '/admin/events/T3COMP/cancel', 'POST')).status, 409)
+  for (const [index, judge] of judges.entries()) {
+    const scores = { Design: 80 + index, Execution: 90, Impact: 75 }
+    const path = `/judge/competitions/T3COMP/teams/${entry.id}`
+    assert.equal((await write(judge.request, path, 'PUT', { scores, submit: true })).status, 200)
+    if (index === 0) {
+      assert.equal((await write(judge.request, path, 'PUT', { scores: { Design: 10 }, submit: false })).status, 200)
+    }
+  }
+  assert.equal((await write(organizer, '/organizer/events/T3COMP/results', 'POST')).status, 200)
+  const v1 = (await browser()('/results/T3COMP?version=1')).data.ranking
+  assert.equal(v1.rows[0].criteria.Design, 8100)
+  const appeal = (await write(captain.request, '/results/T3COMP/appeals', 'POST', { criterion: 'Design', grounds: 'Certified review requested' })).data
+  assert.equal((await admin('/admin/clock', 'POST', { clock: '2027-01-13T20:00' })).status, 200)
+  assert.equal((await write(admin, `/admin/appeals/${appeal.id}/rulings`, 'POST',
+    { version: 0, decision: 'Accepted', reason: 'Certified from records', certifiedScore: 85 })).status, 409)
+  assert.equal((await write(admin, `/admin/appeals/${appeal.id}/rulings`, 'POST',
+    { version: 1, decision: 'Accepted', reason: 'Certified from records', certifiedScore: 85 })).status, 200)
+  assert.equal((await browser()('/results/T3COMP')).data.ranking.rows[0].criteria.Design, 8500)
+  assert.deepEqual((await browser()('/results/T3COMP?version=1')).data.ranking, v1)
+  assert.equal((await admin('/admin/finance?code=T3WORK')).data.totals.net, 1)
+  assert.ok((await admin('/admin/operations?code=T3COMP&action=Appeal%20ruled')).data.audit.length)
 })

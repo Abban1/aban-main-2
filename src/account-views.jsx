@@ -136,9 +136,11 @@ export function ManageEvents() {
           <State value={event.state} />
           <div className="record-actions">
             <Link className="button secondary" to={`/manage-events/${event.code}/entries`}>Entries</Link>
-            <button type="button" className="button secondary" onClick={() => { setEdited(''); setEditor({ event }) }}>Edit</button>
+            {event.published && <Link className="button secondary" to={`/manage-events/${event.code}/allocation`}>Allocation</Link>}
+            {event.published && <Link className="button secondary" to={`/manage-events/${event.code}/attendance`}>Attendance</Link>}
+            <button type="button" className="button secondary" disabled={Boolean(event.canceledAt)} onClick={() => { setEdited(''); setEditor({ event }) }}>Edit</button>
             <button type="button" className={`button ${event.published ? 'secondary' : 'primary'}`}
-              disabled={action.busy || !canPublish} onClick={() => publish(event)}>{event.published ? 'Unpublish' : 'Publish'}</button>
+              disabled={action.busy || !canPublish || Boolean(event.allocation) || Boolean(event.canceledAt)} onClick={() => publish(event)}>{event.published ? 'Unpublish' : 'Publish'}</button>
             {!canPublish && <small>Registration opening time has passed.</small>}
           </div>
         </article>

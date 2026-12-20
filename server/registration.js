@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { compareText, ensure, requiredText, stateOf } from './policy.js'
+import { ensureInvoice, voidInvoice } from './finance.js'
+import { participantConflicts } from './schedule.js'
 
 export const ENTRY_LIMIT = 3
 const TEAM_LIMIT = 4
@@ -48,11 +50,11 @@ function requireUnlocked(team) {
   ensure(!team.activeEntryId, 'This team roster and captaincy are locked by an active entry.', 409)
 }
 
-function notice(registration, recipientId, action, at, { code, teamId, teamName, entryId, invitationId, reason }) {
+export function notice(registration, recipientId, action, at, { code, teamId, teamName, entryId, invitationId, reason }) {
   registration.notices.push({ id: randomUUID(), recipientId, action, at, code, teamId, teamName, entryId, invitationId, reason, read: false })
 }
 
-function entryNotices(registration, entry, action, at) {
+export function entryNotices(registration, entry, action, at) {
   for (const member of entry.members) notice(registration, member.id, action, at, { ...entry, entryId: entry.id })
 }
 
@@ -162,7 +164,7 @@ export function entrySummary(event, registration, userId) {
   }
 }
 
-function settleWaiting(program, registration) {
+export function settleWaiting(program, registration) {
   const used = allowanceUsed(registration)
   const at = program.festival.clock
   const events = program.events.filter(event => stateOf(event, at) === 'Open').sort((a, b) => compareText(a.code, b.code))
@@ -171,8 +173,10 @@ function settleWaiting(program, registration) {
     for (const entry of queue(registration, event.code)) {
       if (vacancies === 0) break
       if (blockers(entry, used).length) continue
+      if (participantConflicts(program, event.code, entry.members).length) continue
       entry.status = 'Confirmed'
       entry.confirmedAt = at
+      ensureInvoice(program, entry, event)
       vacancies--
       for (const member of entry.members) used.set(member.id, (used.get(member.id) ?? 0) + 1)
       entryNotices(registration, entry, 'Promoted from waiting list', at)
@@ -199,6 +203,10 @@ export function submitEntry(program, registration, actor, division, code, teamId
   const hasPlace = occupancy(registration, code) < event.capacity
   const blocked = blockers({ members }, allowanceUsed(registration))
   ensure(!hasPlace || !blocked.length, `Confirmed entry limit reached for ${blocked.map(member => member.name).join(', ')}.`, 409)
+  if (hasPlace) {
+    const conflicts = participantConflicts(program, code, members)
+    ensure(!conflicts.length, `The entry conflicts with confirmed sessions for ${conflicts.join(', ')}.`, 409)
+  }
   const submittedAt = program.festival.clock
   const entry = {
     id: randomUUID(), code, members, captain: team?.captain ?? null, teamId: team?.id ?? null,
@@ -206,6 +214,7 @@ export function submitEntry(program, registration, actor, division, code, teamId
     status: hasPlace ? 'Confirmed' : 'Waiting', sequence: ++registration.sequence,
   }
   registration.entries.push(entry)
+  if (hasPlace) ensureInvoice(program, entry, event)
   if (team) {
     team.activeEntryId = entry.id
     expireInvitations(registration, submittedAt, item => item.teamId === team.id)
@@ -232,6 +241,8 @@ export function withdrawEntry(program, registration, actor, role, id, reason) {
   entry.status = 'Withdrawn'
   entry.withdrawnAt = program.festival.clock
   unlock(registration, entry)
+  if (entry.confirmedAt) ensureInvoice(program, entry, event)
+  voidInvoice(program, entry, { ...actor, role }, owner, entry.reason ?? 'Voluntary withdrawal')
   entryNotices(registration, entry, 'Entry withdrawn', entry.withdrawnAt)
   settleWaiting(program, registration)
   return { entry }
@@ -252,6 +263,33 @@ export function closeRegistrations(program, nextClock) {
     expireInvitations(registration, event.closing, item => item.code === event.code)
   }
   return registration
+}
+
+export function cancelRegistrations(program, actor, event, reason) {
+  const registration = registrationOf(program)
+  const at = program.festival.clock
+  const notified = new Set()
+  for (const entry of registration.entries.filter(item => item.code === event.code)) {
+    if (entry.confirmedAt) ensureInvoice(program, entry, event)
+    const changed = voidInvoice(program, entry, actor, true, reason)
+    const wasActive = active(entry)
+    if (wasActive) {
+      entry.status = 'Withdrawn'
+      entry.reason = reason
+      entry.withdrawnAt = at
+      unlock(registration, entry)
+    }
+    if (wasActive || changed) {
+      for (const member of entry.members) {
+        if (notified.has(member.id)) continue
+        notified.add(member.id)
+        notice(registration, member.id, 'Event canceled', at, { ...entry, entryId: entry.id, reason })
+      }
+    }
+  }
+  expireInvitations(registration, at, item => item.code === event.code)
+  program.registration = registration
+  settleWaiting(program, registration)
 }
 
 export function participantRegistration(program, id) {
@@ -286,7 +324,8 @@ export function organizerRegistration(program, ownerId, code) {
   return {
     festival: program.festival, event: { code, title: event.title, capacity: event.capacity,
       state: stateOf(event, program.festival?.clock), ...entrySummary(event, registration) },
-    waiting: queue(registration, code).map(entry => ({ ...entry, blockers: blockers(entry, used) })),
+    waiting: queue(registration, code).map(entry => ({ ...entry, blockers: blockers(entry, used),
+      scheduleConflicts: participantConflicts(program, code, entry.members) })),
     entries: registration.entries.filter(entry => entry.code === code && entry.status !== 'Waiting').reverse(),
   }
 }

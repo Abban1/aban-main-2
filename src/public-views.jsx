@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Clock3, Layers3, Ticket } from 'lucide-react'
 import {
-  api, Choices, destinations, Empty, EventCard, eventLink, feeLabel, Field, FormatIcon, formats, Notice,
+  api, Choices, dateLabel, destinations, Empty, EventCard, eventLink, feeLabel, Field, FormatIcon, formats, Notice,
   PageHeading, Pending, rangeLabel, SearchField, State, states, timeLabel, useResource,
 } from './common'
 
@@ -106,6 +106,11 @@ export function EventDetails({ user }) {
         <div><dt>Registration state</dt><dd>{event.state}</dd></div>
         <div><dt>Vacancies</dt><dd>{event.vacancies}</dd></div>
         <div><dt>Waiting list</dt><dd>{event.queueSize}</dd></div>
+        <div><dt>Festival session</dt><dd>{event.allocation
+          ? `${dateLabel(event.allocation.day)} · ${event.allocation.start}–${event.allocation.end} PKT`
+          : event.canceledAt ? 'Canceled' : 'Unscheduled'}</dd></div>
+        {event.allocation && <div><dt>Venue</dt><dd>{event.allocation.venueName} ({event.allocation.venueCode})</dd></div>}
+        {event.canceledAt && <div><dt>Cancellation</dt><dd>{event.cancellationReason} · {timeLabel(event.canceledAt)}</dd></div>}
       </dl>
       {user?.role === 'participant' && event.published &&
         <Link className="button primary section-space" to={`/registration/${event.code}`}>View registration</Link>}

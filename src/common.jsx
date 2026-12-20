@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarDays, Clock3, Code2, FlaskConical, Layers3, Trophy } from 'lucide-react'
 
 export const formats = ['Workshop', 'Competition']
-export const states = ['Open', 'Upcoming', 'Closed']
+export const states = ['Open', 'Upcoming', 'Closed', 'Canceled']
 export const roleNames = { participant: 'Participant', organizer: 'Organizer', judge: 'Judge', admin: 'Administrator' }
 export const destinations = {
-  participant: '/participant-dashboard', organizer: '/organizer-dashboard', admin: '/admin-dashboard', judge: '/my-profile',
+  participant: '/participant-dashboard', organizer: '/organizer-dashboard', admin: '/admin-dashboard', judge: '/judging',
 }
 export const initial = { data: null, error: '', loading: true }
 
@@ -51,6 +51,21 @@ export function useMutation(onSuccess) {
     }
   }
   return { ...status, run }
+}
+
+export function useOperation(onSuccess) {
+  const requestIds = useRef(new Map())
+  const mutation = useMutation(result => { if (result) onSuccess?.(result) })
+  return { ...mutation, send(path, method, values = {}, message = 'Saved.', after) {
+    const key = JSON.stringify([path, method, values])
+    if (!requestIds.current.has(key)) requestIds.current.set(key, crypto.randomUUID())
+    return mutation.run(path, method, { ...values, operationId: requestIds.current.get(key) }, message, result => {
+      if (result) {
+        requestIds.current.delete(key)
+        after?.(result)
+      }
+    })
+  } }
 }
 
 const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })

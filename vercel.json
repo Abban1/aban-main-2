@@ -7,8 +7,9 @@
     { "source": "/events/:path*", "destination": "/index.html" },
     { "source": "/registration/:path*", "destination": "/index.html" },
     { "source": "/manage-events/:path*", "destination": "/index.html" },
+    { "source": "/statements/:path*", "destination": "/index.html" },
     {
-      "source": "/:view(sign-in|register|participant-dashboard|my-profile|organizer-dashboard|admin-dashboard|users|teams|notices)",
+      "source": "/:view(sign-in|register|participant-dashboard|my-profile|organizer-dashboard|admin-dashboard|users|teams|notices|program|results|agenda|judging|venues|finance|operations)",
       "destination": "/index.html"
     }
   ]

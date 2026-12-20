@@ -1,5 +1,6 @@
 import { MongoClient } from 'mongodb'
 import { RequestError } from './policy.js'
+import { backfillInvoices } from './finance.js'
 
 export async function connectDatabase(uri = process.env.MONGODB_URI, name = process.env.MONGODB_DB) {
   if (!uri) throw new Error('Set MONGODB_URI before starting the festival.')
@@ -21,10 +22,11 @@ export async function connectDatabase(uri = process.env.MONGODB_URI, name = proc
     async function changeProgram(change) {
       for (let attempt = 0; attempt < 20; attempt++) {
         const current = await program.findOne({ _id: 'P01' })
-        const { festival, events, registration = current.registration, result, unchanged } = change(current)
+        const { festival, events, registration = current.registration, operations = current.operations, result, unchanged } = change(current)
         if (unchanged) return result
         const fields = { festival, events }
         if (registration !== undefined) fields.registration = registration
+        if (operations !== undefined) fields.operations = operations
         const write = await program.updateOne({ _id: current._id, revision: current.revision },
           { $set: fields, $inc: { revision: 1 } })
         if (write.modifiedCount) return result
@@ -32,6 +34,7 @@ export async function connectDatabase(uri = process.env.MONGODB_URI, name = proc
       throw new RequestError(503, 'The festival program is busy. Please try again.')
     }
 
+    await changeProgram(current => ({ ...current, unchanged: !backfillInvoices(current), operations: current.operations }))
     return { client, db, users, sessions, changeProgram, readProgram: () => program.findOne({ _id: 'P01' }) }
   } catch (error) {
     await client.close()

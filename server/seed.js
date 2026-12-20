@@ -2,6 +2,9 @@ import { pathToFileURL } from 'node:url'
 import { connectDatabase } from './database.js'
 import { createAccount, normalizeEmail, passwordMatches } from './auth.js'
 import { changePublication, configureFestival, advanceClock, eventInput, ensure, validateWorkshopLimit } from './policy.js'
+import { accountActor, byCode, operationsOf, systemActor } from './operations.js'
+import { allocate, sessionFor, venueInput } from './schedule.js'
+import { entryNotices, registrationOf, settleWaiting } from './registration.js'
 
 const initialClock = '2027-01-02T09:00'
 const demoClock = '2027-01-08T12:00'
@@ -83,12 +86,54 @@ async function seedParticipant(store, env) {
   ensure(await passwordMatches(password, account), 'The participant already exists with a different password.')
 }
 
+async function seedAssessment(store, env) {
+  const judges = []
+  for (const [index, name] of ['Mariam Ali', 'Bilal Ahmed', 'Sara Noor'].entries()) {
+    const key = `SEED_JUDGE_${index + 1}`
+    const email = env[`${key}_EMAIL`]
+    const password = env[`${key}_PASSWORD`]
+    ensure(email && password?.length >= 12 && Buffer.byteLength(password) <= 256, `Set dedicated credentials for judge ${index + 1}.`)
+    const account = await getSeedUser(store.users, { role: 'judge', name, email, password })
+    ensure(await passwordMatches(password, account), `Judge ${index + 1} already exists with a different password.`)
+    judges.push(accountActor(account))
+  }
+  ensure(new Set(judges.map(judge => judge.id)).size === 3, 'Use three distinct judge accounts.')
+  const owners = (await store.users.find({ role: 'organizer' }).toArray()).map(accountActor)
+  await store.changeProgram(current => {
+    const ops = operationsOf(current)
+    if (!current.festival) return { ...current, unchanged: true }
+    current.registration = registrationOf(current)
+    const candidates = [
+      { code: 'WS101', venueCode: 'LAB-A', name: 'Technology Lab', seats: 30, start: '09:00', end: '10:00', judgeIds: [] },
+      { code: 'CP201', venueCode: 'MAIN-HALL', name: 'Main Hall', seats: 100, start: '10:00', end: '12:00', judgeIds: judges.map(judge => judge.id) },
+    ]
+    let changed = false
+    for (const candidate of candidates) {
+      const event = current.events.find(item => item.code === candidate.code && item.published && !item.canceledAt)
+      if (!event || sessionFor(current, candidate.code)) continue
+      if (!byCode(ops.venues, candidate.venueCode)) {
+        venueInput(current, systemActor, candidate.venueCode, { name: candidate.name, seats: candidate.seats, edit: false })
+      }
+      const owner = owners.find(item => item.id === event.ownerId)
+      allocate(current, owner, event.code, { ...candidate, day: current.festival.firstDate, version: 0 }, judges, systemActor)
+      for (const entry of current.registration.entries.filter(item => item.code === event.code && item.status === 'Confirmed')) {
+        entryNotices(current.registration, entry, 'Session allocated', current.festival.clock)
+      }
+      changed = true
+    }
+    if (changed) settleWaiting(current, current.registration)
+    return { ...current, unchanged: !changed }
+  })
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let store
   try {
     store = await connectDatabase()
     if (process.argv.includes('--participant-only')) {
       await seedParticipant(store, process.env)
+    } else if (process.argv.includes('--assessment')) {
+      await seedAssessment(store, process.env)
     } else {
       await seedFromEnvironment(store, process.env, { accountsOnly: process.argv.includes('--accounts-only') })
     }
